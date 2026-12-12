@@ -55,3 +55,7 @@ from z_transformers.entropy_based_tokenizer import EntropyBasedTokenizer
 from z_transformers.flung import Flung
 
 from z_transformers.iterative_mlm import predict_masked_tokens_iter, print_masked_predictions_ids
+
+from z_transformers.midi import (
+    TMIDIX
+)
