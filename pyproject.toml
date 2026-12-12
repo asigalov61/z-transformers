@@ -1,0 +1,113 @@
+[build-system]
+requires = ["setuptools>=80.9.0", "wheel", "build"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "z-transformers"
+version = "26.12.12"
+description = "z-transformers"
+license = "Apache-2.0"
+license-files = ["LICENSE"]
+authors = [
+  { name = "Phil Wang", email = "lucidrains@gmail.com" }
+]
+maintainers = [
+  { name = "Alex Lev"}
+]
+dependencies = [
+ 'assoc-scan>=0.1.0',
+ 'einx>=0.3.0',
+ 'einops>=0.8.0',
+ 'loguru',
+ 'packaging>=21.0',
+ 'torch>=2.5',
+ 'torch-einops-utils>=0.2.6',
+ 'packaging>=21.0',
+ 'torch',
+ 'torchaudio',
+ 'scipy',
+ 'ml-dtypes',
+ 'scikit-learn',
+ 'tqdm",
+ 'matplotlib",
+ 'numpy",
+ 'tqdm',
+ 'ipywidgets'
+]
+
+keywords = [
+	"artificial intelligence",
+	"attention mechanism",
+	"transformers",
+	"z-transformers",
+        "x-transformers"
+]
+
+classifiers = [
+  "Development Status :: 5 - Production/Stable",
+  "Intended Audience :: Developers",
+  "Intended Audience :: Science/Research",
+  "Intended Audience :: Education",
+  "Operating System :: OS Independent",
+  "Programming Language :: Python :: 3.9",
+  "Programming Language :: Python :: 3.10",
+  "Programming Language :: Python :: 3.11",
+  "Programming Language :: Python :: 3.12",
+  "Topic :: Software Development :: Libraries :: Python Modules",
+  "Environment :: Console",
+  "Natural Language :: English",
+  "Typing :: Typed"
+]
+
+requires-python = ">=3.9"
+
+[project.readme]
+file = "z-transformers/README.md"
+content-type = "text/markdown"
+
+[project.urls]
+Homepage = "https://github.com/asigalov61/z-transformers"
+SoundCloud = "https://soundcloud.com/aleksandr-sigalov-61/"
+Documentation = "https://github.com/asigalov61/z-transformers"
+Issues = "https://github.com/asigalov61/z-transformers/issues"
+Discussions = "https://github.com/asigalov61/z-transformers/discussions"
+Dataset = "https://huggingface.co/datasets/projectlosangeles/Discover-MIDI-Dataset"
+
+[project.optional-dependencies]
+examples = [
+    "adam-atan2-pytorch>=0.2.2",
+    "lion-pytorch",
+    "tqdm",
+]
+
+flash-pack-seq = [
+    "flash-attn>=2.0",
+]
+
+test = [
+    "pytest",
+]
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+
+[tool.pytest.ini_options]
+pythonpath = [
+    "."
+]
+
+[tool.hatch.metadata]
+allow-direct-references = true
+
+[tool.hatch.build.targets.sdist]
+include = [
+    "z_transformers",
+    "README.md",
+    "LICENSE",
+    "pyproject.toml",
+]
+
+[tool.hatch.build.targets.wheel]
+packages = ["z_transformers"]
