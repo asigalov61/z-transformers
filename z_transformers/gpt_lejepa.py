@@ -14,8 +14,8 @@ from torch.nn import Module
 import einx
 from einops import rearrange
 
-from x_transformers import Decoder, TransformerWrapper, RMSNorm
-from x_transformers.autoregressive_wrapper import AutoregressiveWrapper
+from z_transformers import Decoder, TransformerWrapper, RMSNorm
+from z_transformers.autoregressive_wrapper import AutoregressiveWrapper
 from torch_einops_utils import lens_to_mask, pad_right_at_dim, masked_mean, cross_entropy
 from torch_einops_utils.nn import Sequential
 
@@ -312,7 +312,7 @@ class LatentAutoregressive(Module):
         return total_loss
 
 if __name__ == '__main__':
-    from x_transformers import Decoder, TransformerWrapper
+    from z_transformers import Decoder, TransformerWrapper
 
     transformer = TransformerWrapper(
         num_tokens = 256,

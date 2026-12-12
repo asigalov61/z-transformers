@@ -9,9 +9,9 @@ from torch.distributions import Normal
 import einx
 from einops import rearrange, reduce, pack, repeat, unpack
 
-from x_transformers.autoregressive_wrapper import align_right
+from z_transformers.autoregressive_wrapper import align_right
 
-from x_transformers.x_transformers import (
+from z_transformers.z_transformers import (
     Attention,
     AttentionLayers,
     ScaledSinusoidalEmbedding,

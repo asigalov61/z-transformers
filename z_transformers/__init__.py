@@ -1,4 +1,4 @@
-from x_transformers.x_transformers import (
+from z_transformers.z_transformers import (
     XTransformer,
     Encoder,
     Decoder,
@@ -17,39 +17,39 @@ from x_transformers.x_transformers import (
     default_device
 )
 
-from x_transformers.autoregressive_wrapper import AutoregressiveWrapper
-from x_transformers.nonautoregressive_wrapper import NonAutoregressiveWrapper
-from x_transformers.belief_state_wrapper import BeliefStateWrapper
-from x_transformers.next_latent_wrapper import NextLatentWrapper
+from z_transformers.autoregressive_wrapper import AutoregressiveWrapper
+from z_transformers.nonautoregressive_wrapper import NonAutoregressiveWrapper
+from z_transformers.belief_state_wrapper import BeliefStateWrapper
+from z_transformers.next_latent_wrapper import NextLatentWrapper
 
-from x_transformers.continuous import (
+from z_transformers.continuous import (
     ContinuousTransformerWrapper,
     ContinuousAutoregressiveWrapper
 )
 
-from x_transformers.multi_input import MultiInputTransformerWrapper
+from z_transformers.multi_input import MultiInputTransformerWrapper
 
-from x_transformers.xval import (
+from z_transformers.xval import (
     XValTransformerWrapper,
     XValAutoregressiveWrapper
 )
 
-from x_transformers.xl_autoregressive_wrapper import XLAutoregressiveWrapper
+from z_transformers.xl_autoregressive_wrapper import XLAutoregressiveWrapper
 
-from x_transformers.dpo import (
+from z_transformers.dpo import (
     DPO
 )
 
-from x_transformers.neo_mlp import (
+from z_transformers.neo_mlp import (
     NeoMLP
 )
 
-from x_transformers.causal_seq_cond import (
+from z_transformers.causal_seq_cond import (
     DSConvConditioner,
     EMAConditioner,
     GroupedFiLM
 )
 
-from x_transformers.entropy_based_tokenizer import EntropyBasedTokenizer
+from z_transformers.entropy_based_tokenizer import EntropyBasedTokenizer
 
-from x_transformers.flung import Flung
+from z_transformers.flung import Flung

@@ -747,7 +747,7 @@ class NextLatentWrapper(Module):
 # quick test
 
 if __name__ == '__main__':
-    from x_transformers import TransformerWrapper, Decoder, AutoregressiveWrapper
+    from z_transformers import TransformerWrapper, Decoder, AutoregressiveWrapper
 
     model = TransformerWrapper(
         num_tokens = 256,

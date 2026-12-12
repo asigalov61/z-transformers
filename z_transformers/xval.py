@@ -14,7 +14,7 @@ from collections import namedtuple
 from einops import rearrange, repeat, pack, unpack
 from einops.layers.torch import Rearrange
 
-from x_transformers.x_transformers import (
+from z_transformers.z_transformers import (
     AttentionLayers,
     TokenEmbedding,
     ScaledSinusoidalEmbedding,
@@ -24,7 +24,7 @@ from x_transformers.x_transformers import (
     slice_right_at_dim
 )
 
-from x_transformers.autoregressive_wrapper import (
+from z_transformers.autoregressive_wrapper import (
     top_k,
     top_p
 )

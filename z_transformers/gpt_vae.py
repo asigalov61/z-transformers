@@ -8,13 +8,13 @@ from torch import nn, Tensor, is_tensor, tensor
 import torch.nn.functional as F
 from torch.nn import Module, ModuleList
 
-from x_transformers.x_transformers import (
+from z_transformers.z_transformers import (
     Encoder,
     Decoder,
     TransformerWrapper
 )
 
-from x_transformers.autoregressive_wrapper import AutoregressiveWrapper
+from z_transformers.autoregressive_wrapper import AutoregressiveWrapper
 
 from einops.layers.torch import Rearrange
 from einops import rearrange, reduce, repeat

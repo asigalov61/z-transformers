@@ -26,8 +26,8 @@ from torch_einops_utils import (
 )
 from torch_einops_utils.shape import shape, size
 
-from x_transformers.x_transformers import Encoder
-from x_transformers.autoregressive_wrapper import top_p
+from z_transformers.z_transformers import Encoder
+from z_transformers.autoregressive_wrapper import top_p
 
 # helpers
 

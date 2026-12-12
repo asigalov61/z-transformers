@@ -12,7 +12,7 @@ from torch.nn import Module
 from einops import rearrange, repeat, reduce
 from torch_einops_utils import temp_eval, batched_index_select, masked_mean, and_masks, cross_entropy
 
-from x_transformers.autoregressive_wrapper import AutoregressiveWrapper
+from z_transformers.autoregressive_wrapper import AutoregressiveWrapper
 
 # helpers
 

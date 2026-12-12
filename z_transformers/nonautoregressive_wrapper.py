@@ -14,7 +14,7 @@ import torch.nn.functional as F
 import einx
 from einops import rearrange, repeat, pack, unpack
 
-from x_transformers.x_transformers import TransformerWrapper
+from z_transformers.z_transformers import TransformerWrapper
 from torch_einops_utils import cross_entropy
 
 # constants

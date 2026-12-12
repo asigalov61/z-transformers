@@ -13,7 +13,7 @@ from torch.optim import AdamW
 
 from einops import rearrange
 
-from x_transformers.x_transformers import LayerIntermediates
+from z_transformers.z_transformers import LayerIntermediates
 from torch_einops_utils import cross_entropy
 
 def exists(val):

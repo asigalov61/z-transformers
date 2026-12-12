@@ -15,8 +15,8 @@ from torch_einops_utils import batched_index_select, lens_to_mask
 
 from einops import rearrange
 
-from x_transformers.autoregressive_wrapper import AutoregressiveWrapper
-from x_transformers.x_transformers import TransformerWrapper, exists, default
+from z_transformers.autoregressive_wrapper import AutoregressiveWrapper
+from z_transformers.z_transformers import TransformerWrapper, exists, default
 
 ROLE_SCHEMES = ('bidirectional', 'right_to_left', 'left_to_right', 'wickel', 'bag_of_words')
 

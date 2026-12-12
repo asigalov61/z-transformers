@@ -1,6 +1,60 @@
+"""Autoregressive wrapper - enhanced drop-in replacement for x-transformers (v2.34.5+)
+
+A fully self-contained, drop-in replacement for `autoregressive_wrapper.py` from
+https://github.com/lucidrains/x-transformers, with a set of opt-in generation and
+training enhancements. With none of the new keyword arguments used, behavior is
+identical to the original module (same tokens, same losses, same returns).
+
+New opt-in features
+------------------
+
+1.  token bias       - `token_bias`, given as a dict {token_id: bias} (shared across
+                       the batch) or a tensor of shape (vocab,) (shared) or
+                       (batch, vocab) (per sequence), added to the logits each step
+
+2.  token masking    - `masked_tokens`, a list / tuple / set or tensor of token ids
+                       that are forbidden from being generated (-inf logits)
+
+3.  penalties        - `repetition_penalty` (ctrl paper), `presence_penalty` and
+                       `frequency_penalty` (openai)
+
+4.  return prime     - `return_prime`, returns the prompt tokens (as aligned)
+                       followed by the generated tokens
+
+5.  verbosity        - `verbose` for per-step logging, `tqdm` for a progress bar
+                       (falls back to verbose logging if tqdm is not installed)
+
+6.  generation       - `return_metrics`, returning next_token_prob / entropy /
+       metrics         top_k_gap / hidden_cos_sim, each as a (num_steps, batch)
+                       tensor, all computed on the raw (un-filtered,
+                       un-temperature-scaled) next-token distribution
+
+7.  training         - `return_metrics` in forward, returning token-level accuracy
+       metrics         and macro F1 (computed on non-ignored positions, under
+                       no_grad, with static shapes - torch.compile friendly)
+
+Ordering of the logit interventions at every generation step:
+
+    1. network forward (+ contrastive decoding, if an amateur model is given)
+    2. token_bias
+    3. masked_tokens (masking always wins over bias)
+    4. penalties (repetition -> presence -> frequency)
+    5. filter_logits_fn (top_k / top_p / top_a / min_p / custom)
+    6. temperature + multinomial sampling (or greedy argmax)
+
+Generation metrics are always computed on the raw distribution of (1), i.e. before
+token biasing, masking, penalties, filtering and temperature scaling, so that they
+reflect what the model itself believes.
+
+The module keeps working with torch.compile - both the wrapped network and the
+whole wrapper can be compiled (tested with backend 'eager').
+"""
+
 from __future__ import annotations
 
 import math
+import time
+import warnings
 from math import ceil
 from typing import Tuple, Callable
 
@@ -13,6 +67,13 @@ from torch.nn.utils.rnn import pad_sequence
 from einops import rearrange, repeat, pack, unpack
 
 from torch_einops_utils import masked_mean, pad_at_dim, lens_to_mask, cross_entropy, tree_map_tensor
+
+# optional dependency - only needed for `tqdm = True` during generation
+
+try:
+    from tqdm import tqdm as _tqdm
+except (ImportError, ModuleNotFoundError):
+    _tqdm = None
 
 def exists(val):
     return val is not None
@@ -156,6 +217,103 @@ def contrastive_decode_fn(
     diffs = (1 + beta) * expert_logits - beta * amateur_logits
     contrastive_decode_logits = diffs.masked_fill(expert_logits < cutoff, -torch.finfo(expert_logits.dtype).max)
     return contrastive_decode_logits
+
+# new helper functions
+
+def extract_final_hidden(intermediates) -> Tensor | None:
+    """
+    best effort extraction of the final hidden state of the last position, (batch, dim),
+    from the `LayerIntermediates` (or similar) cache object returned by the network
+
+    looked up, in order of preference:
+        last_layer_hiddens - post final norm, after memory tokens are excised (x-transformers v2)
+        last_hidden        - post final norm (x-transformers v2)
+        hiddens            - list of per self-attention layer hiddens, take the last
+
+    returns None if no hidden state could be retrieved
+    """
+    if not exists(intermediates):
+        return None
+
+    for attr in ('last_layer_hiddens', 'last_hidden'):
+        hiddens = getattr(intermediates, attr, None)
+
+        if exists(hiddens) and torch.is_tensor(hiddens):
+            if hiddens.ndim == 3:
+                return hiddens[:, -1]
+            if hiddens.ndim == 2:
+                return hiddens
+
+    hiddens = getattr(intermediates, 'hiddens', None)
+
+    if exists(hiddens):
+        if isinstance(hiddens, (list, tuple)):
+            if len(hiddens) == 0:
+                return None
+            hiddens = hiddens[-1]
+
+        if torch.is_tensor(hiddens):
+            if hiddens.ndim == 3:
+                return hiddens[:, -1]
+            if hiddens.ndim == 2:
+                return hiddens
+
+    return None
+
+def calc_token_metrics(
+    logits: Tensor,
+    target: Tensor,
+    ignore_index: int
+) -> dict[str, Tensor]:
+    """
+    token-level accuracy and macro F1 for next-token prediction
+
+    - logits  (batch, seq, num_classes)
+    - target  (batch, seq)
+
+    both metrics are computed only over positions where target != ignore_index.
+    macro F1 averages the per-class F1 over classes that actually appear in the
+    (non-ignored) targets. ignored positions are routed to a dummy class bucket
+    (one past the last real class) that never has support, so all shapes remain
+    static - this keeps the function torch.compile friendly.
+
+    computed under no_grad - purely diagnostic, never affects gradients
+    """
+    with torch.no_grad():
+        valid = target != ignore_index
+        preds = logits.argmax(dim = -1)
+        correct = (preds == target) & valid
+
+        # accuracy over non-ignored positions
+        # (clamped denominator so an all-ignored batch yields 0 rather than nan)
+
+        accuracy = correct.sum() / valid.sum().clamp(min = 1)
+
+        # confusion counts per class, via scatter - no data-dependent shapes
+
+        num_classes = logits.shape[-1]
+        dummy_index = num_classes
+
+        safe_target = torch.where(valid, target, torch.full_like(target, dummy_index))
+
+        correct_flat = correct.flatten().to(torch.float32)
+        wrong_flat = (valid & ~correct).flatten().to(torch.float32)
+
+        zeros = torch.zeros(num_classes + 1, device = logits.device, dtype = torch.float32)
+
+        tp = zeros.scatter_add(0, safe_target.flatten(), correct_flat)
+        fn = zeros.scatter_add(0, safe_target.flatten(), wrong_flat)
+        fp = zeros.scatter_add(0, preds.flatten(), wrong_flat)
+
+        support = tp + fn
+        denom = (2. * tp + fp + fn).clamp(min = 1.)
+
+        f1 = 2. * tp / denom
+
+        has_support = support > 0
+        macro_f1 = (f1 * has_support).sum() / has_support.sum().clamp(min = 1.)
+
+    return dict(accuracy = accuracy, f1 = macro_f1)
 
 # autoregressive wrapper class
 
@@ -396,8 +554,100 @@ class AutoregressiveWrapper(Module):
         ),
         cache_kv = True,
         return_intermediates = False,
+        # --- new opt-in features, all default to a no-op ---
+        return_prime = False,
+        token_bias: dict[int, float] | Tensor | None = None,
+        masked_tokens: list[int] | Tensor | None = None,
+        repetition_penalty: float = 1.,
+        presence_penalty: float = 0.,
+        frequency_penalty: float = 0.,
+        verbose = False,
+        tqdm = False,
+        return_metrics = False,
         **kwargs
     ):
+        """
+        generation with opt-in extensions. using only the original arguments yields
+        behavior identical to the original x-transformers autoregressive wrapper
+
+        original arguments - prompts, seq_len, eos_token, temperature, prompt_lens,
+        filter_logits_fn, restrict_to_max_seq_len, amateur_model, filter_kwargs,
+        contrastive_decode_kwargs, cache_kv, return_intermediates, **kwargs
+
+        new arguments
+
+        - return_prime: bool - if True, return the prompt tokens (as processed, right
+          aligned with padding if prompt_lens was used) followed by the generated
+          tokens. default False returns only the generated tokens, as before
+
+        - token_bias: dict {token_id: bias} | Tensor - additive logit biases applied
+          every step after the network forward (and contrastive decoding), before
+          penalties / filtering / temperature. a dict or a (vocab,) tensor is shared
+          across the batch; a (batch, vocab) tensor allows per-sequence biases.
+          biasing a token to float('-inf') effectively forbids it
+
+        - masked_tokens: list[int] | Tensor - token ids that are never to be generated
+          (logits set to -inf). applied after token_bias, so masking always wins.
+          shared across the batch
+
+        - repetition_penalty: float - ctrl paper penalty, default 1. (no penalty).
+          for tokens already present in the sequence (prompt included): positive
+          logits are divided by the penalty, negative logits multiplied by it.
+          values > 1 discourage repetition, values < 1 encourage it. must be > 0
+        - presence_penalty: float - openai style, subtracted once from the logits of
+          tokens already present in the sequence (prompt included). default 0.
+        - frequency_penalty: float - openai style, subtracted (count) times from the
+          logits of repeated tokens. default 0.
+
+        - verbose: bool - print per-step generation info to stdout
+        - tqdm: bool - show a tqdm progress bar over the sampling steps. falls back
+          to verbose logging with a warning if tqdm is not installed
+
+        - return_metrics: bool - collect generation diagnostics (see below)
+
+        ordering of the logit interventions at every step:
+
+            1. network forward (+ contrastive decoding if amateur model given)
+            2. token_bias
+            3. masked_tokens
+            4. penalties (repetition -> presence -> frequency)
+            5. filter_logits_fn
+            6. temperature + multinomial (or greedy argmax)
+
+        --- METRICS ---
+
+        every metric is stored as a list of 1-d tensors with shape (batch,). after
+        the loop they are stacked into (num_steps, batch) tensors (float32). all
+        metrics are computed on the *raw* next-token distribution - the logits as
+        produced by the network (and contrastive decoding, if used), that is, before
+        token biasing, masking, penalties, filtering and temperature scaling
+
+          next_token_prob - P(sampled token) under the *raw* (un-filtered,
+                            un-temperature-scaled) distribution. low values signal
+                            the model is unsure about what it just emitted
+
+          entropy         - shannon entropy (in nats) of the raw next-token
+                            distribution. high entropy means the model is spreading
+                            probability mass widely (drift / confusion)
+
+          top_k_gap       - logit(top-1) - logit(top-2) of the raw distribution. a
+                            small gap means the runner-up was nearly as likely as the
+                            winner
+
+          hidden_cos_sim  - cosine similarity between the current step's final hidden
+                            state and the previous step's. a sharp drop indicates the
+                            model's internal representation is shifting unexpectedly
+                            (drift). the first step is 1 by definition, as there is no
+                            previous step. None if the network intermediates do not
+                            expose hidden states
+
+        returns
+
+            out                                  (default)
+            (out, cache)                         if return_intermediates
+            (out, metrics)                      if return_metrics
+            (out, metrics, cache)               if both
+        """
         max_seq_len, greedy = self.max_seq_len, temperature == 0.
 
         # handle prompts given as list of variable lengthed token ids
@@ -422,6 +672,101 @@ class AutoregressiveWrapper(Module):
             assert filter_logits_fn in FILTER_LOGITS_FN, f"only {join(FILTER_LOGITS_FN.keys())} are available"
 
             filter_logits_fn = FILTER_LOGITS_FN[filter_logits_fn]
+
+        # validate and prepare penalties
+
+        assert repetition_penalty > 0., 'repetition_penalty must be greater than 0'
+
+        use_penalties = (repetition_penalty != 1.) or (presence_penalty != 0.) or (frequency_penalty != 0.)
+
+        # validate and prepare token bias
+        # dict is converted lazily to a tensor on the first step, when the vocab size is known
+
+        bias_ids = None
+        bias_values = None
+        token_bias_tensor = None
+
+        if exists(token_bias):
+            if isinstance(token_bias, dict):
+                assert len(token_bias) > 0, 'token_bias dict cannot be empty'
+                bias_ids = tensor([int(token_id) for token_id in token_bias.keys()], device = device, dtype = torch.long)
+                bias_values = tensor([float(value) for value in token_bias.values()], device = device, dtype = torch.float32)
+                assert not (bias_ids < 0).any(), 'token ids in token_bias must be non-negative'
+            else:
+                assert torch.is_tensor(token_bias), 'token_bias must either be a dict of {token_id: bias} or a tensor of shape (vocab,) or (batch, vocab)'
+                assert token_bias.ndim in (1, 2), 'token_bias tensor must be of shape (vocab,) or (batch, vocab)'
+                if token_bias.ndim == 2:
+                    assert token_bias.shape[0] == b, f'per-batch token_bias must have batch size {b}, but was given {token_bias.shape[0]}'
+                token_bias_tensor = token_bias.to(device)
+
+        bias_ready = False
+
+        # validate and prepare masked tokens
+
+        mask_ids = None
+
+        if exists(masked_tokens):
+            if torch.is_tensor(masked_tokens):
+                assert not masked_tokens.dtype.is_floating_point, 'masked_tokens tensor must contain integer token ids'
+                mask_ids = masked_tokens.reshape(-1)
+            elif isinstance(masked_tokens, (list, tuple, set)):
+                mask_ids = tensor([int(token_id) for token_id in masked_tokens], dtype = torch.long)
+            else:
+                raise TypeError('masked_tokens must be a list / tuple / set or a tensor of token ids')
+
+            if mask_ids.numel() == 0:
+                mask_ids = None    # nothing to mask
+            else:
+                assert not (mask_ids < 0).any(), 'token ids in masked_tokens must be non-negative'
+                mask_ids = mask_ids.to(device = device, dtype = torch.long)
+
+        masked_tokens_tensor = None    # bool (vocab,) mask, built lazily on the first step
+
+        mask_ready = False
+
+        # verbosity and optional progress bar
+
+        if tqdm and not exists(_tqdm):
+            warnings.warn('tqdm is not installed - falling back to verbose logging. install it with `pip install tqdm` for a progress bar')
+            tqdm, verbose = False, True
+
+        if verbose:
+            print(f'[autoregressive-wrapper] generating | steps {seq_len} | batch {b} | prompt len {t} | temperature {temperature} | greedy: {greedy} | filter: {getattr(filter_logits_fn, "__name__", "custom")}')
+
+            if use_penalties:
+                print(f'[autoregressive-wrapper] penalties | repetition {repetition_penalty} | presence {presence_penalty} | frequency {frequency_penalty}')
+
+            if exists(token_bias):
+                print(f'[autoregressive-wrapper] token bias | {"dict of " + str(len(token_bias)) + " entries" if isinstance(token_bias, dict) else "tensor"}')
+
+            if exists(masked_tokens):
+                print(f'[autoregressive-wrapper] masked tokens | {masked_tokens.numel() if torch.is_tensor(masked_tokens) else len(masked_tokens)}')
+
+        steps = range(seq_len)
+
+        if tqdm:
+            steps = _tqdm(steps, total = seq_len, desc = 'generating', dynamic_ncols = True)
+
+        # metrics containers
+        # each metric is collected as a list of 1-d tensors of shape (batch,)
+        # and stacked into (num_steps, batch) after the loop
+
+        metrics = None
+
+        if return_metrics:
+            metrics = dict(
+                next_token_prob = [],
+                entropy = [],
+                top_k_gap = [],
+                hidden_cos_sim = []
+            )
+
+        track_hidden_cos_sim = return_metrics
+        prev_hidden = None
+
+        start_time = time.time() if verbose else None
+        steps_taken = 0
+        checked_viability = False
 
         # handle variable lengthed prompts (prefixes)
 
@@ -461,7 +806,7 @@ class AutoregressiveWrapper(Module):
 
         # sampling up to seq_len
 
-        for _ in range(seq_len):
+        for i in steps:
 
             x = out
 
@@ -494,7 +839,7 @@ class AutoregressiveWrapper(Module):
             # https://arxiv.org/abs/2210.15097
 
             if exists(amateur_model):
-                for i, (amateur, amateur_cache, amateur_contrastive_decode_kwargs) in enumerate(zip(amateur_model, amateur_caches, contrastive_decode_kwargs)):
+                for i_, (amateur, amateur_cache, amateur_contrastive_decode_kwargs) in enumerate(zip(amateur_model, amateur_caches, contrastive_decode_kwargs)):
                     amateur_logits, next_amateur_cache = amateur(
                         x,
                         return_intermediates = True,
@@ -509,7 +854,92 @@ class AutoregressiveWrapper(Module):
                     logits = contrastive_decode_fn(logits, amateur_logits, **amateur_contrastive_decode_kwargs)
 
                     if cache_kv and amateur.can_cache_kv:
-                        amateur_caches[i] = next_amateur_cache
+                        amateur_caches[i_] = next_amateur_cache
+
+            # snapshot the raw logits and final hidden state for the metrics
+            # taken after contrastive decoding, but before any of the interventions
+            # below - all subsequent operations are out-of-place, so the snapshot stays intact
+
+            if return_metrics:
+                raw_logits = logits
+
+                if track_hidden_cos_sim:
+                    hidden = extract_final_hidden(new_cache)
+
+                    if not exists(hidden):
+                        warnings.warn('unable to extract the final hidden state from the network intermediates - `hidden_cos_sim` metric will be returned as None')
+                        track_hidden_cos_sim = False
+                        metrics['hidden_cos_sim'] = None
+                    else:
+                        if exists(prev_hidden):
+                            cos_sim = F.cosine_similarity(hidden.float(), prev_hidden.float(), dim = -1)
+                        else:
+                            cos_sim = torch.ones(hidden.shape[0], device = hidden.device, dtype = torch.float32)
+
+                        metrics['hidden_cos_sim'].append(cos_sim)
+                        prev_hidden = hidden
+
+            # token bias
+            # dict or (vocab,) tensor is shared across the batch, (batch, vocab) is per sequence
+
+            if exists(token_bias) and not bias_ready:
+                vocab_size = logits.shape[-1]
+
+                if exists(bias_ids):
+                    assert bias_ids.amax() < vocab_size, f'token ids in token_bias must be smaller than the vocab size of {vocab_size}'
+                    token_bias_tensor = torch.zeros(vocab_size, device = device, dtype = logits.dtype)
+                    token_bias_tensor[bias_ids] = bias_values.to(dtype = logits.dtype)
+                else:
+                    assert token_bias_tensor.shape[-1] == vocab_size, f'token_bias tensor must have vocab size of {vocab_size}'
+                    token_bias_tensor = token_bias_tensor.to(dtype = logits.dtype)
+
+                bias_ready = True
+
+            if bias_ready:
+                logits = logits + token_bias_tensor
+
+            # masked tokens
+            # applied after the bias so that a biased token can never be revived
+
+            if exists(mask_ids) and not mask_ready:
+                vocab_size = logits.shape[-1]
+                assert mask_ids.amax() < vocab_size, f'token ids in masked_tokens must be smaller than the vocab size of {vocab_size}'
+
+                masked_tokens_tensor = torch.zeros(vocab_size, dtype = torch.bool, device = device)
+                masked_tokens_tensor[mask_ids] = True
+
+                mask_ready = True
+
+            if mask_ready:
+                logits = logits.masked_fill(masked_tokens_tensor, float('-inf'))
+
+            # on the first step, make sure the bias / masking has not removed every token
+
+            if (bias_ready or mask_ready) and not checked_viability:
+                assert not torch.isneginf(logits).all(dim = -1).any(), 'all tokens have been biased / masked out for at least one sequence - at least one token must remain available for sampling'
+                checked_viability = True
+
+            # penalties, taken over the full sequence so far (prompt included)
+            # repetition penalty (ctrl paper) -> presence penalty (openai) -> frequency penalty (openai)
+
+            if use_penalties:
+                counts = torch.zeros((b, logits.shape[-1]), device = logits.device, dtype = logits.dtype)
+                counts.scatter_add_(1, out, torch.ones_like(out, dtype = logits.dtype))
+
+                present = counts > 0
+
+                if repetition_penalty != 1.:
+                    logits = torch.where(
+                        present & (logits > 0),
+                        logits / repetition_penalty,
+                        torch.where(present, logits * repetition_penalty, logits)
+                    )
+
+                if presence_penalty != 0.:
+                    logits = logits - presence_penalty * present.to(logits.dtype)
+
+                if frequency_penalty != 0.:
+                    logits = logits - frequency_penalty * counts
 
             # filter by top_k, top_p (nucleus), top_a, or custom
 
@@ -520,9 +950,43 @@ class AutoregressiveWrapper(Module):
                 probs = F.softmax(filtered_logits / temperature, dim=-1)
                 sample = torch.multinomial(probs, 1)
 
+            # metrics on the raw (un-filtered, un-temperature-scaled) distribution
+
+            if return_metrics:
+                raw_logits32 = raw_logits.float()
+
+                raw_probs = raw_logits32.softmax(dim = -1)
+
+                next_token_prob = raw_probs.gather(-1, sample).squeeze(-1)
+                entropy = torch.logsumexp(raw_logits32, dim = -1) - (raw_probs * raw_logits32).sum(dim = -1)
+
+                top2 = raw_logits32.topk(min(2, raw_logits32.shape[-1]), dim = -1).values
+
+                if top2.shape[-1] == 2:
+                    top_k_gap = top2[:, 0] - top2[:, 1]
+                else:
+                    top_k_gap = torch.zeros_like(next_token_prob)
+
+                metrics['next_token_prob'].append(next_token_prob)
+                metrics['entropy'].append(entropy)
+                metrics['top_k_gap'].append(top_k_gap)
+
+            # verbose logging
+
+            if verbose:
+                shown = sample.flatten()[:8].tolist()
+
+                msg = f'[autoregressive-wrapper] step {i + 1} / {seq_len} | sampled {shown}' + (' ...' if b > 8 else '')
+
+                if return_metrics:
+                    msg += f' | mean next-token prob {next_token_prob.mean():.3f} | mean entropy {entropy.mean():.3f} | mean top-k gap {top_k_gap.mean():.3f}'
+
+                print(msg)
+
             # concat sample
 
             out = torch.cat((out, sample), dim=-1)
+            steps_taken += 1
 
             if not exists(eos_token):
                 continue
@@ -538,14 +1002,47 @@ class AutoregressiveWrapper(Module):
             mask = shifted_is_eos_tokens.float().cumsum(dim = -1) >= 1
             out = out.masked_fill(mask, self.pad_value)
 
-        out = out[:, t:]
+        # account for prompt
+
+        if not return_prime:
+            out = out[:, t:]
 
         out, = unpack(out, ps, '* n')
 
-        if not return_intermediates:
-            return out
+        # finalize metrics into (num_steps, batch) tensors
 
-        return out, cache
+        if return_metrics:
+            finalized_metrics = {}
+
+            for metric_name, values in metrics.items():
+                if values is None:
+                    finalized_metrics[metric_name] = None
+                elif len(values) == 0:
+                    finalized_metrics[metric_name] = torch.empty((0, b), device = device, dtype = torch.float32)
+                else:
+                    finalized_metrics[metric_name] = stack(values)
+
+            metrics = finalized_metrics
+
+        # final verbose summary
+
+        if verbose:
+            elapsed = time.time() - start_time
+            tokens_per_sec = (steps_taken * b / elapsed) if (steps_taken > 0 and elapsed > 0) else 0.
+            print(f'[autoregressive-wrapper] finished | {steps_taken} step(s) | {elapsed:.2f}s | {tokens_per_sec:.1f} tokens/s')
+
+        # returns
+
+        if return_metrics and return_intermediates:
+            return out, metrics, cache
+
+        if return_metrics:
+            return out, metrics
+
+        if return_intermediates:
+            return out, cache
+
+        return out
 
     def forward(
         self,
@@ -553,8 +1050,27 @@ class AutoregressiveWrapper(Module):
         return_outputs = False,
         prepend_embeds = None,
         lens = None,
+        return_metrics = False,
         **kwargs
     ):
+        """
+        training forward - cross entropy loss (identical to the original when
+        return_metrics is not set)
+
+        new argument
+
+        - return_metrics: bool - additionally return token-level accuracy and macro
+          F1 (over classes present in the non-ignored targets), computed under
+          no_grad on the final logits. for looped transformers, the metrics are
+          computed on the final loop's logits
+
+        returns
+
+            loss                                     (default)
+            (loss, (logits, cache))                  if return_outputs
+            (loss, metrics)                          if return_metrics
+            (loss, metrics, (logits, cache))         if both
+        """
         seq, ignore_index, add_attn_z_loss, add_next_embed_loss = x.shape[1], self.ignore_index, self.add_attn_z_loss, self.add_continuous_pred_head
 
         # if lens for sequences passed in, set padding to `ignore_index`
@@ -605,6 +1121,12 @@ class AutoregressiveWrapper(Module):
         # take all tokens but the last
 
         logits = logits[:, :-1]
+
+        # optional token-level accuracy and macro F1 metrics
+        # computed on the aligned logits and targets, does not touch gradients
+
+        if return_metrics:
+            metrics = calc_token_metrics(logits = logits, target = target, ignore_index = ignore_index)
 
         # loss function
 
@@ -699,6 +1221,14 @@ class AutoregressiveWrapper(Module):
             cont_loss = cont_loss[mask].mean()
 
             loss = loss + cont_loss * self.next_embed_loss_weight
+
+        # returns
+
+        if return_metrics and return_outputs:
+            return loss, metrics, (logits, cache)
+
+        if return_metrics:
+            return loss, metrics
 
         if not return_outputs:
             return loss

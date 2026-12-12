@@ -20,7 +20,7 @@ from torch_einops_utils import (
     cross_entropy
 )
 
-from x_transformers.x_transformers import (
+from z_transformers.z_transformers import (
     Decoder,
     TransformerWrapper,
     LinearNoBias,
@@ -31,7 +31,7 @@ from x_transformers.x_transformers import (
     first
 )
 
-from x_transformers.autoregressive_wrapper import top_k, FILTER_LOGITS_FN
+from z_transformers.autoregressive_wrapper import top_k, FILTER_LOGITS_FN
 
 # helper functions
 

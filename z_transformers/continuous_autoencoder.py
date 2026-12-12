@@ -6,8 +6,8 @@ from torch import nn
 import torch.nn.functional as F
 from torch.nn import Module
 
-from x_transformers.x_transformers import Encoder, Decoder
-from x_transformers.continuous import ContinuousTransformerWrapper
+from z_transformers.z_transformers import Encoder, Decoder
+from z_transformers.continuous import ContinuousTransformerWrapper
 
 from einops.layers.torch import Rearrange
 

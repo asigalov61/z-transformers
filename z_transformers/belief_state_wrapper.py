@@ -13,12 +13,12 @@ from torch.nn import Module, ModuleList
 from torch import nn, cat, stack, tensor, Tensor, arange, cartesian_prod
 import torch.nn.functional as F
 
-from x_transformers.autoregressive_wrapper import (
+from z_transformers.autoregressive_wrapper import (
     eval_decorator,
     min_p,
 )
 
-from x_transformers.x_transformers import (
+from z_transformers.z_transformers import (
     Decoder,
     TransformerWrapper
 )

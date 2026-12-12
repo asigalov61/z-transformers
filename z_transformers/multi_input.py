@@ -11,7 +11,7 @@ from typing import Dict
 
 from einops import pack, rearrange, repeat, unpack
 
-from x_transformers.x_transformers import (
+from z_transformers.z_transformers import (
     AttentionLayers,
     Decoder,
     ScaledSinusoidalEmbedding,
