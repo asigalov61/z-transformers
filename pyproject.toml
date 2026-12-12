@@ -28,9 +28,9 @@ dependencies = [
  'scipy',
  'ml-dtypes',
  'scikit-learn',
- 'tqdm",
- 'matplotlib",
- 'numpy",
+ 'tqdm',
+ 'matplotlib',
+ 'numpy',
  'tqdm',
  'ipywidgets'
 ]
