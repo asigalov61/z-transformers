@@ -5,7 +5,7 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "z-transformers"
 version = "26.12.12"
-description = "z-transformers"
+description = "x-transformers fork tailored for symbolic MIDI music"
 license = "Apache-2.0"
 license-files = ["LICENSE"]
 authors = [
@@ -40,7 +40,11 @@ keywords = [
 	"attention mechanism",
 	"transformers",
 	"z-transformers",
-        "x-transformers"
+    "x-transformers",
+	"music",
+	"MIDI",
+	"symbolic music",
+	"music ai"
 ]
 
 classifiers = [
