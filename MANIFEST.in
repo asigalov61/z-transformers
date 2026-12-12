@@ -1,6 +1,6 @@
-include z-transformers/README.md
-recursive-include z-transformers/ *
-recursive-include z-transformers/midi *
-recursive-include z-transformers/train *
-recursive-include z-transformers/tests *
-recursive-include z-transformers/artwork *
+include z_transformers/README.md
+recursive-include z_transformers/ *
+recursive-include z_transformers/midi *
+recursive-include z_transformers/train *
+recursive-include z_transformers/tests *
+recursive-include z_transformers/artwork *
