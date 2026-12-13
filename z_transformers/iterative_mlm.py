@@ -837,7 +837,76 @@ def print_masked_predictions_ids(
         if stats.get("truncated"):
             parts.append("input truncated")
         print("Summary: " + " | ".join(parts), file=out)
+        
+def print_masked_predictions_ids_legacy(
+    results,
+    topk=1,
+    mask_token='[MASK]',
+    mask_idx=756
+):
+    """
+    Prints aligned views for token-ID–based prediction results:
+      • Original      (token IDs)
+      • Masked        (token IDs or mask_token placeholder)
+      • Predicted     (mask slots filled with colored top-1 IDs)
+      • Reconstructed (mask slots filled with plain top-1 IDs)
 
+    Then prints a per-position breakdown of top-k predictions by ID.
+
+    Args:
+        results: dict from predict_masked_tokens, with keys
+                 'original_ids', 'masked_ids', 'predictions'
+        topk: how many of the top predictions to list in the detail section
+        mask_token: printed placeholder for a masked slot
+        mask_idx: integer ID used to represent the mask in masked_ids
+    """
+    orig_ids   = results["original_ids"]
+    masked_ids = results["masked_ids"]
+    preds_map  = {p["position"]: p for p in results["predictions"]}
+    n          = len(orig_ids)
+
+    # 1) Prepare display tokens (as strings)
+    original_tokens = [str(tid) for tid in orig_ids]
+    masked_tokens   = [
+        mask_token if tid == mask_idx else str(tid)
+        for tid in masked_ids
+    ]
+
+    # 2) Build Predicted & Reconstructed views
+    predicted_tokens   = []
+    reconstructed_ids  = original_tokens.copy()
+
+    for idx in range(n):
+        if idx in preds_map:
+            top1_id, top1_prob = preds_map[idx]["topk"][0]
+            tok_str = str(top1_id)
+            # green if correct, red if wrong
+            color = "\033[92m" if top1_id == orig_ids[idx] else "\033[91m"
+            predicted_tokens.append(f"{color}{tok_str}\033[0m")
+            reconstructed_ids[idx] = tok_str
+        else:
+            predicted_tokens.append(masked_tokens[idx])
+
+    # 3) Print the three aligned lines
+    print(f"Original:      {' '.join(original_tokens)}")
+    print(f"Masked:        {' '.join(masked_tokens)}")
+    print(f"Predicted:     {' '.join(predicted_tokens)}")
+    print(f"Reconstructed: {' '.join(reconstructed_ids)}\n")
+
+    # 4) Detailed per-position breakdown
+    print("Prediction Details:")
+    for pos in sorted(preds_map):
+        orig_id      = orig_ids[pos]
+            
+        pred_id, p   = preds_map[pos]["topk"][0]
+            
+        status       = "\033[92m✓\033[0m" if pred_id == orig_id else "\033[91m✗\033[0m"
+        print(f"Position {pos:2d}: {status}"
+              f" Original {orig_id} → Predicted {pred_id} (P={p:.2%})")
+
+        if topk > 1:
+            for rank, (tid, prob) in enumerate(preds_map[pos]["topk"][:topk], start=1):
+                print(f"    Top-{rank}: {tid} (P={prob:.2%})")
 
 # ---------------------------------------------------------------------------
 # smoke test:  python iterative_mlm.py
