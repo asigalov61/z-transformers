@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "z-transformers"
-version = "26.12.12"
+version = "26.12.15"
 description = "x-transformers fork tailored for symbolic MIDI music"
 license = "Apache-2.0"
 license-files = ["LICENSE"]
@@ -25,10 +25,10 @@ dependencies = [
  'packaging>=21.0',
  'torch',
  'torchaudio',
+ 'torchvision',
  'scipy',
  'ml-dtypes',
  'scikit-learn',
- 'tqdm',
  'matplotlib',
  'numpy',
  'tqdm',
